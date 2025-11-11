@@ -16,3 +16,133 @@
     "stripe": "^12.15.0"
   }
 }
+PORT=5000
+FRONTEND_URL=http://localhost:5173
+ADMIN_TOKEN=youradminkey123
+EMAIL_USER=lungelothandukwazi@gmail.com
+EMAIL_PASS=your_app_password
+STRIPE_SECRET_KEY=your_stripe_test_secret_key
+import sqlite3 from "sqlite3";
+import { open } from "sqlite";
+
+export async function initDB() {
+  return open({
+    filename: "./server/data.db",
+    driver: sqlite3.Database,
+  });
+}
+import { initDB } from "./db.js";
+
+const setup = async () => {
+  const db = await initDB();
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS bookings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT,
+      phone TEXT,
+      email TEXT,
+      pickup TEXT,
+      destination TEXT,
+      deliveryType TEXT,
+      paymentMethod TEXT,
+      status TEXT DEFAULT 'Pending'
+    );
+  `);
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT,
+      email TEXT,
+      message TEXT
+    );
+  `);
+  console.log("Database migrated successfully");
+  process.exit(0);
+};
+setup();
+import express from "express";
+import cors from "cors";
+import bodyParser from "body-parser";
+import dotenv from "dotenv";
+import nodemailer from "nodemailer";
+import { initDB } from "./db.js";
+import Stripe from "stripe";
+
+dotenv.config();
+const app = express();
+app.use(cors({ origin: process.env.FRONTEND_URL }));
+app.use(bodyParser.json());
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+const PORT = process.env.PORT || 5000;
+
+// Nodemailer
+const transporter = nodemailer.createTransport({
+  service: "gmail",
+  auth: { user: process.env.EMAIL_USER, pass: process.env.EMAIL_PASS },
+});
+
+const sendMail = async (subject, text) => {
+  await transporter.sendMail({
+    from: process.env.EMAIL_USER,
+    to: [process.env.EMAIL_USER, "mcusimanana2795@gmail.com"],
+    subject,
+    text,
+  });
+};
+
+// API Routes
+app.post("/api/book", async (req, res) => {
+  const { name, phone, email, pickup, destination, deliveryType, paymentMethod } = req.body;
+  const db = await initDB();
+  const result = await db.run(
+    `INSERT INTO bookings (name, phone, email, pickup, destination, deliveryType, paymentMethod)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [name, phone, email, pickup, destination, deliveryType, paymentMethod]
+  );
+  await sendMail("New Booking", `New booking from ${name} (${phone})`);
+  res.json({ success: true, id: result.lastID });
+});
+
+app.get("/api/track/:id", async (req, res) => {
+  const db = await initDB();
+  const booking = await db.get("SELECT * FROM bookings WHERE id = ?", [req.params.id]);
+  booking ? res.json(booking) : res.status(404).json({ error: "Not found" });
+});
+
+app.post("/api/contact", async (req, res) => {
+  const { name, email, message } = req.body;
+  const db = await initDB();
+  await db.run(`INSERT INTO messages (name, email, message) VALUES (?, ?, ?)`, [name, email, message]);
+  await sendMail("New Contact Message", `From: ${name}\n${message}`);
+  res.json({ success: true });
+});
+
+app.post("/api/payment", async (req, res) => {
+  const { amount } = req.body;
+  const paymentIntent = await stripe.paymentIntents.create({
+    amount,
+    currency: "zar",
+    payment_method_types: ["card"],
+  });
+  res.json({ clientSecret: paymentIntent.client_secret });
+});
+
+app.listen(PORT, () => console.log(`✅ Server running on port ${PORT}`));
+export default function Home() {
+  return (
+    <div className="text-center p-10 bg-white text-gray-800">
+      <h1 className="text-4xl font-bold text-orange-600 mb-2">Shesha Delivery</h1>
+      <p className="italic mb-6">"If it’s not on time, it’s not us."</p>
+      <p className="mb-4">We deliver anything, anywhere within Ermelo and surrounding areas.</p>
+      <p className="font-semibold">Operating Hours: 08h00 - 21h00</p>
+      <p className="font-semibold">📞 072 593 1974 | 📧 lungelothandukwazi@gmail.com</p>
+    </div>
+  );
+}
+# Clone and open the folder
+npm install            # Installs all dependencies
+cd server && npm install
+cd ../client && npm install
+cd ..
+npm run migrate        # Set up database
+npm start              # Run both backend + frontend (use concurrently if needed)
